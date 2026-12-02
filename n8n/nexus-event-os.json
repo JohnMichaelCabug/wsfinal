@@ -1,0 +1,1003 @@
+{
+  "name": "NEXUS Event OS — CRUD + QR Attendance",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## NEXUS Event OS — unified workflow\n\nWebhook path: **nexus-events**\n\n**Setup**\n1. Create a Supabase credential: Project URL + `service_role` key.\n2. Open every Supabase node and select that credential.\n3. Save, then **Activate** the workflow.\n4. Copy the **Production** URL into `.env.local` as `NEXT_PUBLIC_N8N_WEBHOOK_URL`.\n\n**One webhook covers**\n- generic CRUD for all 5 tables\n- `operation: register` → registration + pass + email\n- `operation: checkin` → QR attendance + duplicate detection\n\nNever put the Supabase key in Next.js.",
+        "height": 430,
+        "width": 430,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -720,
+        80
+      ],
+      "id": "note-overview",
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## Request contract\n\n**CRUD**\n`{ table, action: create|read|update|delete, id?, data? }`\n\n**Register**\n`{ operation: register, event_id, participant_id, participant_name, participant_email, event_title, event_date, event_location, notes?, app_url? }`\n\n**Check in**\n`{ operation: checkin, registration_id, pass_code? }`\n\nResponses are JSON. List reads return `{ data: [...] }`.",
+        "height": 340,
+        "width": 360,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -720,
+        560
+      ],
+      "id": "note-contract",
+      "name": "Contract"
+    },
+    {
+      "parameters": {
+        "content": "## Optional email\n\nThis node is **disabled by default** so the demo runs without SMTP.\n\nTo deliver real confirmations:\n1. Add an SMTP credential.\n2. Change `From Email` to a real sender.\n3. Enable this node.\n\nThe registration response still returns the pass while this node is disabled.",
+        "height": 270,
+        "width": 330,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1150,
+        -260
+      ],
+      "id": "note-email",
+      "name": "Email setup"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nexus-events",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        300
+      ],
+      "id": "nexus-webhook",
+      "name": "NEXUS Webhook",
+      "webhookId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function validateRequest() {\n  const first = $input.first();\n  let body = first ? first.json : {};\n\n  if (body && body.body !== undefined) body = body.body;\n\n  if (typeof body === \"string\") {\n    try {\n      body = JSON.parse(body);\n    } catch {\n      throw new Error(\"Webhook body must be valid JSON.\");\n    }\n  }\n\n  if (!body || typeof body !== \"object\" || Array.isArray(body)) {\n    throw new Error(\"Webhook body must be a JSON object.\");\n  }\n\n  const columns = {\n    events: [\"title\", \"date\", \"location\", \"description\", \"capacity\"],\n    participants: [\"name\", \"email\"],\n    registrations: [\"event_id\", \"participant_id\", \"status\", \"notes\"],\n    attendance: [\"registration_id\", \"time_in\"],\n    announcements: [\"event_id\", \"message\"],\n  };\n\n  const primaryKeys = {\n    events: \"event_id\",\n    participants: \"participant_id\",\n    registrations: \"registration_id\",\n    attendance: \"attendance_id\",\n    announcements: \"announcement_id\",\n  };\n\n  const cleanData = (input, table) => {\n    const source =\n      input && typeof input === \"object\" && !Array.isArray(input) ? input : {};\n    const data = {};\n\n    for (const key of columns[table]) {\n      const value = source[key];\n      if (value === undefined || value === null) continue;\n      data[key] = typeof value === \"string\" ? value.trim() : value;\n    }\n\n    if (table === \"participants\" && typeof data.email === \"string\") {\n      data.email = data.email.toLowerCase();\n    }\n\n    return data;\n  };\n\n  const operation = String(body.operation || \"crud\").toLowerCase();\n\n  if (operation === \"register\") {\n    const event_id = String(body.event_id || \"\").trim();\n    const participant_id = String(body.participant_id || \"\").trim();\n\n    if (!event_id || !participant_id) {\n      throw new Error(\"register requires event_id and participant_id.\");\n    }\n\n    return [\n      {\n        json: {\n          operation: \"register\",\n          event_id,\n          participant_id,\n          status: \"confirmed\",\n          notes: String(body.notes || \"\").trim(),\n          participant_name: String(body.participant_name || \"\").trim(),\n          participant_email: String(body.participant_email || \"\")\n            .trim()\n            .toLowerCase(),\n          event_title: String(body.event_title || \"\").trim(),\n          event_date: String(body.event_date || \"\").trim(),\n          event_location: String(body.event_location || \"\").trim(),\n          app_url: String(body.app_url || \"http://localhost:3000\").trim(),\n        },\n      },\n    ];\n  }\n\n  if (operation === \"checkin\") {\n    const registration_id = String(body.registration_id || \"\").trim();\n\n    if (!registration_id) {\n      throw new Error(\"checkin requires registration_id.\");\n    }\n\n    return [\n      {\n        json: {\n          operation: \"checkin\",\n          registration_id,\n          pass_code: String(body.pass_code || \"\").trim().toUpperCase(),\n          participant_name: String(body.participant_name || \"\").trim(),\n          participant_email: String(body.participant_email || \"\")\n            .trim()\n            .toLowerCase(),\n          event_title: String(body.event_title || \"\").trim(),\n          event_date: String(body.event_date || \"\").trim(),\n          event_location: String(body.event_location || \"\").trim(),\n        },\n      },\n    ];\n  }\n\n  if (operation !== \"crud\") {\n    throw new Error(\"Unknown operation. Use crud, register, or checkin.\");\n  }\n\n  const table = String(body.table || \"\").trim();\n  const action = String(body.action || \"\").trim().toLowerCase();\n  const id = body.id ? String(body.id).trim() : \"\";\n\n  if (!columns[table]) {\n    throw new Error(\n      \"Invalid table. Use events, participants, registrations, attendance, or announcements.\",\n    );\n  }\n\n  if (![\"create\", \"read\", \"update\", \"delete\"].includes(action)) {\n    throw new Error(\"Invalid action. Use create, read, update, or delete.\");\n  }\n\n  if ((action === \"update\" || action === \"delete\") && !id) {\n    throw new Error(\"id is required for update and delete.\");\n  }\n\n  const data = cleanData(body.data, table);\n\n  if ((action === \"create\" || action === \"update\") && !Object.keys(data).length) {\n    throw new Error(\"data is required for create and update.\");\n  }\n\n  if (action === \"read\" || action === \"delete\") {\n    return [\n      {\n        json: {\n          operation: \"crud\",\n          table,\n          action,\n          id,\n          id_field: primaryKeys[table],\n        },\n      },\n    ];\n  }\n\n  return [\n    {\n      json: {\n        operation: \"crud\",\n        table,\n        action,\n        id,\n        id_field: primaryKeys[table],\n        ...data,\n      },\n    },\n  ];\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "id": "validate-request",
+      "name": "Validate Request"
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "operation-switch-crud",
+                    "leftValue": "={{ $json.operation }}",
+                    "rightValue": "crud",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "crud"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "operation-switch-register",
+                    "leftValue": "={{ $json.operation }}",
+                    "rightValue": "register",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "register"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "operation-switch-checkin",
+                    "leftValue": "={{ $json.operation }}",
+                    "rightValue": "checkin",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "checkin"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        500,
+        300
+      ],
+      "id": "operation-switch",
+      "name": "Operation Switch"
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "crud-switch-read",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "read",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "read"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "crud-switch-create",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "create",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "crud-switch-update",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "update",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "update"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "crud-switch-delete",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "delete"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        760,
+        60
+      ],
+      "id": "crud-switch",
+      "name": "CRUD Switch"
+    },
+    {
+      "parameters": {
+        "authentication": "secretKey",
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "={{ $json.table }}",
+        "returnAll": true,
+        "orderBy": "={{ $json.id_field }}"
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1030,
+        -120
+      ],
+      "id": "supabase-read",
+      "name": "Supabase Read",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "authentication": "secretKey",
+        "resource": "row",
+        "operation": "create",
+        "tableId": "={{ $json.table }}",
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "operation,table,action,id,id_field"
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1030,
+        40
+      ],
+      "id": "supabase-create",
+      "name": "Supabase Create",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "authentication": "secretKey",
+        "resource": "row",
+        "operation": "update",
+        "tableId": "={{ $json.table }}",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "={{ $json.id_field }}",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "operation,table,action,id,id_field"
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1030,
+        200
+      ],
+      "id": "supabase-update",
+      "name": "Supabase Update",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "authentication": "secretKey",
+        "resource": "row",
+        "operation": "delete",
+        "tableId": "={{ $json.table }}",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "={{ $json.id_field }}",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1030,
+        360
+      ],
+      "id": "supabase-delete",
+      "name": "Supabase Delete",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function throwUnknownAction() {\n  throw new Error(\n    \"Unknown CRUD action. Use create, read, update, or delete.\",\n  );\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1030,
+        520
+      ],
+      "id": "unknown-action",
+      "name": "Unknown Action"
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function formatReadResponse() {\n  const rows = $input\n    .all()\n    .map((item) => item.json)\n    .filter(\n      (row) =>\n        row &&\n        typeof row === \"object\" &&\n        !Array.isArray(row) &&\n        Object.keys(row).length > 0,\n    );\n\n  return [{ json: { data: rows } }];\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        -120
+      ],
+      "id": "format-read-response",
+      "name": "Format Read Response"
+    },
+    {
+      "parameters": {
+        "authentication": "secretKey",
+        "resource": "row",
+        "operation": "create",
+        "tableId": "registrations",
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "operation,participant_name,participant_email,event_title,event_date,event_location,app_url"
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        760,
+        700
+      ],
+      "id": "create-registration",
+      "name": "Create Registration",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function buildConfirmation() {\n  const created = ($input.first() && $input.first().json) || {};\n  const request = $(\"Validate Request\").first().json;\n\n  if (!created.registration_id || !created.pass_code) {\n    throw new Error(\n      \"Supabase did not return the created registration and pass code. Check the registrations table defaults.\",\n    );\n  }\n\n  const escapeHtml = (value) =>\n    String(value == null ? \"\" : value).replace(\n      /[&<>\"']/g,\n      (character) =>\n        ({\n          \"&\": \"&amp;\",\n          \"<\": \"&lt;\",\n          \">\": \"&gt;\",\n          '\"': \"&quot;\",\n          \"'\": \"&#39;\",\n        })[character],\n    );\n\n  const participantName = request.participant_name || \"there\";\n  const participantEmail = request.participant_email || \"\";\n  const eventTitle = request.event_title || \"your event\";\n  const eventDate = request.event_date || \"\";\n  const eventLocation = request.event_location || \"Venue to be announced\";\n  const passCode = created.pass_code;\n  const status = created.status || \"confirmed\";\n  const appUrl = String(request.app_url || \"http://localhost:3000\").replace(\n    /\\/+$/,\n    \"\",\n  );\n  const checkinUrl = appUrl + \"/attendance\";\n\n  const message =\n    \"You are confirmed for \" +\n    eventTitle +\n    \". Show pass \" +\n    passCode +\n    \" at the door.\";\n\n  const confirmation = {\n    registration_id: created.registration_id,\n    pass_code: passCode,\n    status,\n    event_title: eventTitle,\n    event_date: eventDate,\n    event_location: eventLocation,\n    participant_name: participantName,\n    participant_email: participantEmail,\n    message,\n    checkin_url: checkinUrl,\n  };\n\n  const subject = \"Your NEXUS pass · \" + eventTitle;\n\n  const html = `<!doctype html>\n<html>\n  <body style=\"margin:0;padding:24px;background:#050806;font-family:Arial,Helvetica,sans-serif;color:#e7f0e2;\">\n    <div style=\"max-width:560px;margin:0 auto;border:1px solid #2a3b28;border-radius:18px;overflow:hidden;background:#0a100c;\">\n      <div style=\"padding:22px 24px;background:linear-gradient(120deg,#c8ff3d,#9dff1f);color:#081006;\">\n        <p style=\"margin:0;font-size:11px;letter-spacing:2.4px;font-weight:700;\">NEXUS EVENT OS</p>\n        <h1 style=\"margin:8px 0 0;font-size:23px;line-height:1.2;\">${escapeHtml(eventTitle)}</h1>\n      </div>\n      <div style=\"padding:24px;\">\n        <p style=\"margin:0 0 16px;font-size:15px;\">Hi ${escapeHtml(participantName)},</p>\n        <p style=\"margin:0 0 18px;font-size:14px;line-height:1.65;color:#b6c6b8;\">${escapeHtml(message)}</p>\n        <div style=\"padding:16px;border:1px solid #34472f;border-radius:12px;background:#070d08;\">\n          <p style=\"margin:0 0 6px;font-size:10px;letter-spacing:1.7px;color:#8aa07e;\">PASS CODE</p>\n          <p style=\"margin:0;font-family:Consolas,monospace;font-size:24px;letter-spacing:3px;color:#c8ff3d;font-weight:700;\">${escapeHtml(passCode)}</p>\n        </div>\n        <table style=\"width:100%;margin-top:18px;border-collapse:collapse;font-size:13px;color:#b6c6b8;\">\n          <tr><td style=\"padding:5px 0;color:#7f9183;\">Date</td><td style=\"padding:5px 0;text-align:right;\">${escapeHtml(eventDate || \"To be announced\")}</td></tr>\n          <tr><td style=\"padding:5px 0;color:#7f9183;\">Venue</td><td style=\"padding:5px 0;text-align:right;\">${escapeHtml(eventLocation)}</td></tr>\n          <tr><td style=\"padding:5px 0;color:#7f9183;\">Status</td><td style=\"padding:5px 0;text-align:right;color:#58f0a7;text-transform:uppercase;\">${escapeHtml(status)}</td></tr>\n        </table>\n        <p style=\"margin:20px 0 0;font-size:12px;line-height:1.6;color:#809184;\">Open the check-in desk and scan the QR pass from your registration screen, or type the pass code above: <a href=\"${escapeHtml(checkinUrl)}\" style=\"color:#c8ff3d;\">${escapeHtml(checkinUrl)}</a></p>\n        <p style=\"margin:18px 0 0;font-size:11px;color:#5f7063;\">This message was prepared by the NEXUS n8n workflow. Keep your pass code private.</p>\n      </div>\n    </div>\n  </body>\n</html>`;\n\n  return [\n    {\n      json: {\n        ...confirmation,\n        email: {\n          to: participantEmail,\n          subject,\n          status: \"prepared\",\n          note:\n            \"Enable the Send Registration Email node and attach an SMTP credential to deliver this message.\",\n        },\n        email_subject: subject,\n        email_html: html,\n      },\n    },\n  ];\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        700
+      ],
+      "id": "build-confirmation",
+      "name": "Build Confirmation"
+    },
+    {
+      "parameters": {
+        "resource": "email",
+        "operation": "send",
+        "fromEmail": "NEXUS Event OS <events@example.com>",
+        "toEmail": "={{ $json.participant_email }}",
+        "subject": "={{ $json.email_subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.email_html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1300,
+        570
+      ],
+      "id": "send-registration-email",
+      "name": "Send Registration Email",
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function formatRegisterResponse() {\n  const data = $(\"Build Confirmation\").first().json;\n  const email = { ...(data.email || {}) };\n\n  try {\n    const emailResult = $(\"Send Registration Email\").first().json;\n    if (emailResult && emailResult.error) {\n      email.status = \"failed\";\n      email.note = String(emailResult.error);\n    } else if (\n      emailResult &&\n      (emailResult.accepted || emailResult.messageId || emailResult.response)\n    ) {\n      email.status = \"sent\";\n      email.note = \"The SMTP server accepted the message.\";\n    }\n  } catch {\n    // The email node is disabled or has not produced data yet. Keep \"prepared\".\n  }\n\n  return [\n    {\n      json: {\n        registration_id: data.registration_id,\n        pass_code: data.pass_code,\n        status: data.status,\n        confirmation: {\n          registration_id: data.registration_id,\n          pass_code: data.pass_code,\n          status: data.status,\n          event_title: data.event_title,\n          event_date: data.event_date,\n          event_location: data.event_location,\n          participant_name: data.participant_name,\n          participant_email: data.participant_email,\n          message: data.message,\n        },\n        email,\n        checkin_url: data.checkin_url,\n      },\n    },\n  ];\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        740
+      ],
+      "id": "format-register-response",
+      "name": "Format Register Response"
+    },
+    {
+      "parameters": {
+        "authentication": "secretKey",
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "registrations",
+        "returnAll": false,
+        "orderBy": "registration_id",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "registration_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.registration_id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        760,
+        930
+      ],
+      "id": "get-registration",
+      "name": "Get Registration",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function verifyRegistration() {\n  const registration = ($input.first() && $input.first().json) || {};\n  const request = $(\"Validate Request\").first().json;\n\n  if (!registration.registration_id) {\n    throw new Error(\n      \"No registration matches that pass. Check the code or scan the correct QR pass.\",\n    );\n  }\n\n  if (registration.status !== \"confirmed\") {\n    throw new Error(\n      \"This pass is \" +\n        registration.status +\n        \". Only confirmed registrations can check in.\",\n    );\n  }\n\n  if (\n    request.pass_code &&\n    registration.pass_code &&\n    String(request.pass_code).toUpperCase() !==\n      String(registration.pass_code).toUpperCase()\n  ) {\n    throw new Error(\n      \"The scanned pass code does not match this registration.\",\n    );\n  }\n\n  return [\n    {\n      json: {\n        registration_id: registration.registration_id,\n        pass_code: registration.pass_code,\n        status: registration.status,\n        participant_id: registration.participant_id,\n        event_id: registration.event_id,\n        participant_name:\n          request.participant_name || registration.participant_name || \"Participant\",\n        participant_email:\n          request.participant_email || registration.participant_email || \"\",\n        event_title: request.event_title || \"Event\",\n        event_date: request.event_date || \"\",\n        event_location: request.event_location || \"\",\n      },\n    },\n  ];\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        930
+      ],
+      "id": "verify-registration",
+      "name": "Verify Registration"
+    },
+    {
+      "parameters": {
+        "authentication": "secretKey",
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "attendance",
+        "returnAll": false,
+        "orderBy": "time_in",
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "registration_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.registration_id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        930
+      ],
+      "id": "get-attendance",
+      "name": "Get Attendance",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function attendanceDecision() {\n  const context = $(\"Verify Registration\").first().json;\n  const existing = $input\n    .all()\n    .map((item) => item.json)\n    .filter((row) => row && row.attendance_id);\n\n  if (existing.length > 0) {\n    return [\n      {\n        json: {\n          ...context,\n          mode: \"existing\",\n          existing_attendance: existing[0],\n        },\n      },\n    ];\n  }\n\n  return [{ json: { ...context, mode: \"new\" } }];\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        930
+      ],
+      "id": "attendance-decision",
+      "name": "Attendance Decision"
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "attendance-exists-switch-existing",
+                    "leftValue": "={{ $json.mode }}",
+                    "rightValue": "existing",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "existing"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "attendance-exists-switch-new",
+                    "leftValue": "={{ $json.mode }}",
+                    "rightValue": "new",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "new"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        930
+      ],
+      "id": "attendance-exists-switch",
+      "name": "Attendance Exists?"
+    },
+    {
+      "parameters": {
+        "authentication": "secretKey",
+        "resource": "row",
+        "operation": "create",
+        "tableId": "attendance",
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": "mode,existing_attendance,pass_code,status,participant_id,event_id,participant_name,participant_email,event_title,event_date,event_location"
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2060,
+        1060
+      ],
+      "id": "create-attendance",
+      "name": "Create Attendance",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function formatNewCheckin() {\n  const row = ($input.first() && $input.first().json) || {};\n  const context = $(\"Attendance Decision\").first().json;\n\n  if (!row.attendance_id) {\n    throw new Error(\n      \"Supabase did not return the attendance row. Check the attendance table permissions.\",\n    );\n  }\n\n  return [\n    {\n      json: {\n        attendance_id: row.attendance_id,\n        registration_id: row.registration_id || context.registration_id,\n        time_in: row.time_in,\n        already_checked_in: false,\n        pass_code: context.pass_code,\n        participant_name: context.participant_name,\n        participant_email: context.participant_email,\n        event_title: context.event_title,\n        event_date: context.event_date,\n        event_location: context.event_location,\n        message: \"Check-in confirmed.\",\n      },\n    },\n  ];\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        1060
+      ],
+      "id": "format-new-checkin",
+      "name": "Format New Check-in"
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function formatDuplicateCheckin() {\n  const context = $(\"Attendance Decision\").first().json;\n  const existing = context.existing_attendance || {};\n\n  return [\n    {\n      json: {\n        attendance_id: existing.attendance_id,\n        registration_id: existing.registration_id || context.registration_id,\n        time_in: existing.time_in,\n        already_checked_in: true,\n        pass_code: context.pass_code,\n        participant_name: context.participant_name,\n        participant_email: context.participant_email,\n        event_title: context.event_title,\n        event_date: context.event_date,\n        event_location: context.event_location,\n        message: \"This pass was already used.\",\n      },\n    },\n  ];\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2060,
+        830
+      ],
+      "id": "format-duplicate-checkin",
+      "name": "Format Duplicate Check-in"
+    },
+    {
+      "parameters": {
+        "jsCode": "return (function throwUnknownOperation() {\n  throw new Error(\"Unknown operation. Use crud, register, or checkin.\");\n})();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        1220
+      ],
+      "id": "unknown-operation",
+      "name": "Unknown Operation"
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "enableStreaming": false
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2620,
+        430
+      ],
+      "id": "respond-to-webhook",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "connections": {
+    "NEXUS Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Operation Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Operation Switch": {
+      "main": [
+        [
+          {
+            "node": "CRUD Switch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Registration",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Registration",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unknown Operation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRUD Switch": {
+      "main": [
+        [
+          {
+            "node": "Supabase Read",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Supabase Create",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Supabase Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Supabase Delete",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unknown Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Read": {
+      "main": [
+        [
+          {
+            "node": "Format Read Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Create": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Update": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase Delete": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Read Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Registration": {
+      "main": [
+        [
+          {
+            "node": "Build Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Send Registration Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format Register Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Register Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Registration": {
+      "main": [
+        [
+          {
+            "node": "Verify Registration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Registration": {
+      "main": [
+        [
+          {
+            "node": "Get Attendance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Attendance": {
+      "main": [
+        [
+          {
+            "node": "Attendance Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attendance Decision": {
+      "main": [
+        [
+          {
+            "node": "Attendance Exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attendance Exists?": {
+      "main": [
+        [
+          {
+            "node": "Format Duplicate Check-in",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Attendance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Attendance": {
+      "main": [
+        [
+          {
+            "node": "Format New Check-in",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format New Check-in": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Duplicate Check-in": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "active": false,
+  "tags": []
+}
