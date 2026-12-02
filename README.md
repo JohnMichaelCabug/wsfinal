@@ -369,3 +369,4 @@ There should be no matches. The architecture page mentions the package name only
 ---
 
 Built for **WS101 Final Project** — Next.js UI, n8n automation, Supabase persistence, QR attendance.
+# wsfinal
